@@ -145,6 +145,13 @@ fn clean_user_content(raw: &str) -> String {
     s.trim().to_string()
 }
 
+fn extract_record_role(v: &Value) -> &str {
+    v.get("role")
+        .or_else(|| v.get("message").and_then(|m| m.get("role")))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+}
+
 fn extract_text_from_value(val: &Value) -> String {
     if let Some(s) = val.as_str() { return s.to_string(); }
     if let Some(arr) = val.as_array() {
@@ -154,8 +161,8 @@ fn extract_text_from_value(val: &Value) -> String {
                 if !s.trim().is_empty() { parts.push(s.to_string()); }
             } else if let Some(obj) = item.as_object() {
                 let bt = obj.get("type").and_then(|x| x.as_str()).unwrap_or("");
-                if bt == "text" || bt.is_empty() {
-                    if let Some(t) = obj.get("text").and_then(|x| x.as_str()) {
+                if matches!(bt, "text" | "input_text" | "output_text" | "") {
+                    if let Some(t) = obj.get("text").or_else(|| obj.get("content")).and_then(|x| x.as_str()) {
                         if !t.trim().is_empty() { parts.push(t.to_string()); }
                     }
                 }
@@ -167,13 +174,13 @@ fn extract_text_from_value(val: &Value) -> String {
 }
 
 fn extract_tool_result_text(block: &serde_json::Map<String, Value>) -> String {
-    let Some(c) = block.get("content") else { return String::new(); };
+    let Some(c) = block.get("content").or_else(|| block.get("output")).or_else(|| block.get("result")) else { return String::new(); };
     if let Some(s) = c.as_str() { return s.trim().to_string(); }
     if let Some(arr) = c.as_array() {
         let mut parts = Vec::new();
         for item in arr {
             if let Some(s) = item.as_str() { parts.push(s.to_string()); }
-            else if let Some(t) = item.get("text").and_then(|x| x.as_str()) { parts.push(t.to_string()); }
+            else if let Some(t) = item.get("text").or_else(|| item.get("content")).and_then(|x| x.as_str()) { parts.push(t.to_string()); }
         }
         return parts.join("\n").trim().to_string();
     }
@@ -291,9 +298,9 @@ fn scan_session_file_meta(path: &Path) -> Option<CachedSessionMeta> {
                 if !t.trim().is_empty() { meta.summary_title = t.trim().to_string(); }
             }
         }
-        let role = v.get("message").and_then(|m| m.get("role")).and_then(|x| x.as_str()).unwrap_or("");
+        let role = extract_record_role(&v);
         let is_user = rtype == "user" || role == "user" || rtype == "USER_INPUT";
-        let is_assistant = rtype == "assistant" || role == "assistant" || rtype == "PLANNER_RESPONSE";
+        let is_assistant = rtype == "assistant" || role == "assistant" || role == "model" || rtype == "PLANNER_RESPONSE";
         if is_user || is_assistant { meta.step_count += 1; }
         if is_user && meta.first_prompt.is_empty() && !v.get("isMeta").and_then(|x| x.as_bool()).unwrap_or(false) {
             if let Some(rv) = v.get("message").and_then(|m| m.get("content")).or_else(|| v.get("content")) {
@@ -472,7 +479,7 @@ pub fn get_projects_and_sessions(search_query: &str, metadata: &SessionMetadataM
                         let stem = fp.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
                         if stem.is_empty() || stem.starts_with("agent-") || !is_valid_conversation_id(&stem) { continue; }
                         let Some(meta) = scan_session_file_meta(&fp) else { continue; };
-                        if meta.is_sidechain || (meta.step_count == 0 && meta.first_prompt.is_empty() && meta.summary_title.is_empty()) { continue; }
+                        if meta.is_sidechain || (meta.step_count == 0 && meta.first_prompt.is_empty() && meta.summary_title.is_empty() && meta.size < 64) { continue; }
                         if dir_shared_cwd.is_empty() && !meta.cwd.is_empty() { dir_shared_cwd = meta.cwd.clone(); }
                         scanned_items.push((stem, fp, meta));
                     }
@@ -592,10 +599,10 @@ pub struct TranscriptResponse {
 
 fn extract_usage_tuple(step: &Value) -> (i64, i64, i64) {
     let Some(u) = step.get("message").and_then(|m| m.get("usage")).or_else(|| step.get("usage")).or_else(|| step.get("token_usage")) else { return (0, 0, 0); };
-    let raw_in = u.get("input_tokens").and_then(|x| x.as_i64()).unwrap_or(0);
+    let raw_in = u.get("input_tokens").or_else(|| u.get("prompt_tokens")).and_then(|x| x.as_i64()).unwrap_or(0);
     let cache_create = u.get("cache_creation_input_tokens").and_then(|x| x.as_i64()).unwrap_or(0);
     let cache_read = u.get("cache_read_input_tokens").or_else(|| u.get("cache_read_tokens")).and_then(|x| x.as_i64()).unwrap_or(0);
-    let out = u.get("output_tokens").and_then(|x| x.as_i64()).unwrap_or(0);
+    let out = u.get("output_tokens").or_else(|| u.get("completion_tokens")).and_then(|x| x.as_i64()).unwrap_or(0);
     (raw_in + cache_create, cache_read, out)
 }
 
@@ -649,11 +656,14 @@ pub fn get_session_transcript(conversation_id: &str) -> Result<TranscriptRespons
         if trimmed.is_empty() { continue; }
         let Ok(step) = serde_json::from_str::<Value>(trimmed) else { continue; };
         let step_type = step.get("type").and_then(|x| x.as_str()).unwrap_or("");
-        let msg_role = step.get("message").and_then(|m| m.get("role")).and_then(|x| x.as_str()).unwrap_or("");
+        let eff_role = extract_record_role(&step);
         let (_, created_at) = parse_timestamp_value(step.get("timestamp").or_else(|| step.get("created_at")));
         let (inp, cread, out) = extract_usage_tuple(&step);
         if inp > 0 || cread > 0 || out > 0 {
-            let key = step.get("message").and_then(|m| m.get("id")).or_else(|| step.get("requestId")).and_then(|x| x.as_str())
+            let key = step.get("message").and_then(|m| m.get("id"))
+                .or_else(|| step.get("requestId"))
+                .or_else(|| step.get("id"))
+                .and_then(|x| x.as_str())
                 .map(|s| s.to_string()).unwrap_or_else(|| { anon_usage_idx += 1; format!("_anon_{anon_usage_idx}") });
             usage_by_msg_id.insert(key, (inp, cread, out));
             if inp + cread > 0 { telemetry.last_context_tokens = inp + cread; }
@@ -677,7 +687,30 @@ pub fn get_session_transcript(conversation_id: &str) -> Result<TranscriptRespons
             }
             continue;
         }
-        if step_type == "user" || msg_role == "user" {
+        // Standalone tool result / function_call_output record
+        if matches!(step_type, "function_call_output" | "tool_result") || eff_role == "tool" {
+            let out_txt = step.as_object().map(extract_tool_result_text).unwrap_or_default();
+            if !out_txt.is_empty() {
+                pending_outputs.push(ToolOutputItem { step_index: step_counter, kind: "TOOL_RESULT".to_string(), created_at, content: out_txt });
+            }
+            continue;
+        }
+        // Standalone function_call / tool_use record
+        if matches!(step_type, "function_call" | "tool_use" | "tool_call") {
+            let name = step.get("name").and_then(|x| x.as_str()).unwrap_or("tool");
+            let args = step.get("arguments").or_else(|| step.get("input")).cloned().unwrap_or(Value::Object(serde_json::Map::new()));
+            let tc = json!({ "name": name, "arguments": args });
+            collect_touched_files(std::slice::from_ref(&tc), step_counter, &created_at, &mut file_map);
+            if let Some(last) = messages.last_mut().filter(|m| m.role == "assistant") {
+                last.tool_calls.push(tc);
+            } else {
+                messages.push(TranscriptMessage { role: "assistant".to_string(), step_index: step_counter, created_at, model: String::new(), content: String::new(), thinking: String::new(), tool_calls: vec![tc], tool_outputs: Vec::new() });
+                step_counter += 1;
+            }
+            continue;
+        }
+        // User message (Claude Code & CodeBuddy top-level role:"user" formats)
+        if step_type == "user" || eff_role == "user" || step_type == "USER_INPUT" {
             let is_meta = step.get("isMeta").and_then(|x| x.as_bool()).unwrap_or(false);
             let mut user_text_parts: Vec<String> = Vec::new();
             if let Some(cv) = step.get("message").and_then(|m| m.get("content")).or_else(|| step.get("content")) {
@@ -691,13 +724,13 @@ pub fn get_session_transcript(conversation_id: &str) -> Result<TranscriptRespons
                             if !c.is_empty() { user_text_parts.push(c); }
                         } else if let Some(obj) = item.as_object() {
                             let bt = obj.get("type").and_then(|x| x.as_str()).unwrap_or("");
-                            if bt == "tool_result" {
+                            if matches!(bt, "tool_result" | "function_call_output") {
                                 let out_txt = extract_tool_result_text(obj);
                                 if !out_txt.is_empty() {
                                     pending_outputs.push(ToolOutputItem { step_index: step_counter, kind: "TOOL_RESULT".to_string(), created_at: created_at.clone(), content: out_txt });
                                 }
-                            } else if bt == "text" || bt.is_empty() {
-                                if let Some(t) = obj.get("text").and_then(|x| x.as_str()) {
+                            } else if matches!(bt, "text" | "input_text" | "output_text" | "") {
+                                if let Some(t) = obj.get("text").or_else(|| obj.get("content")).and_then(|x| x.as_str()) {
                                     let c = clean_user_content(t);
                                     if !c.is_empty() { user_text_parts.push(c); }
                                 }
@@ -714,13 +747,20 @@ pub fn get_session_transcript(conversation_id: &str) -> Result<TranscriptRespons
             }
             continue;
         }
-        if step_type == "assistant" || msg_role == "assistant" {
+        // Assistant message (Claude Code & CodeBuddy top-level role:"assistant" formats)
+        if step_type == "assistant" || eff_role == "assistant" || eff_role == "model" || step_type == "PLANNER_RESPONSE" {
             flush_outputs(&mut messages, &mut pending_outputs);
             let model = extract_model_name(&step);
             let model_clean = if model == "未记录模型" { String::new() } else { model };
             let mut text_parts: Vec<String> = Vec::new();
             let mut thinking_parts: Vec<String> = Vec::new();
             let mut tool_calls: Vec<Value> = Vec::new();
+            if let Some(tcs) = step.get("tool_calls").or_else(|| step.get("message").and_then(|m| m.get("tool_calls"))).and_then(|x| x.as_array()) {
+                tool_calls.extend(tcs.iter().cloned());
+            }
+            if let Some(th) = step.get("thinking").or_else(|| step.get("reasoning_content")).and_then(|x| x.as_str()) {
+                if !th.trim().is_empty() { thinking_parts.push(th.trim().to_string()); }
+            }
             if let Some(cv) = step.get("message").and_then(|m| m.get("content")).or_else(|| step.get("content")) {
                 if let Some(s) = cv.as_str() {
                     if !s.trim().is_empty() { text_parts.push(s.trim().to_string()); }
@@ -728,11 +768,19 @@ pub fn get_session_transcript(conversation_id: &str) -> Result<TranscriptRespons
                     for item in arr {
                         let Some(obj) = item.as_object() else { continue; };
                         match obj.get("type").and_then(|x| x.as_str()).unwrap_or("") {
-                            "text" => if let Some(t) = obj.get("text").and_then(|x| x.as_str()) { if !t.trim().is_empty() { text_parts.push(t.trim().to_string()); } },
-                            "thinking" => if let Some(t) = obj.get("thinking").or_else(|| obj.get("text")).and_then(|x| x.as_str()) { if !t.trim().is_empty() { thinking_parts.push(t.trim().to_string()); } },
-                            "tool_use" => {
+                            "text" | "output_text" | "input_text" | "" => {
+                                if let Some(t) = obj.get("text").or_else(|| obj.get("content")).and_then(|x| x.as_str()) {
+                                    if !t.trim().is_empty() { text_parts.push(t.trim().to_string()); }
+                                }
+                            }
+                            "thinking" | "reasoning" | "reasoning_text" => {
+                                if let Some(t) = obj.get("thinking").or_else(|| obj.get("text")).or_else(|| obj.get("summary")).and_then(|x| x.as_str()) {
+                                    if !t.trim().is_empty() { thinking_parts.push(t.trim().to_string()); }
+                                }
+                            }
+                            "tool_use" | "tool_call" | "function_call" => {
                                 let name = obj.get("name").and_then(|x| x.as_str()).unwrap_or("tool");
-                                let input = obj.get("input").cloned().unwrap_or(Value::Object(serde_json::Map::new()));
+                                let input = obj.get("input").or_else(|| obj.get("arguments")).cloned().unwrap_or(Value::Object(serde_json::Map::new()));
                                 tool_calls.push(json!({ "name": name, "arguments": input }));
                             }
                             _ => {}
@@ -902,17 +950,17 @@ fn scan_transcript_stats(path: &Path, fallback_day: &str) -> Option<CachedFileSt
         if trimmed.is_empty() { continue; }
         let Ok(step) = serde_json::from_str::<Value>(trimmed) else { continue; };
         let rtype = step.get("type").and_then(|x| x.as_str()).unwrap_or("");
-        let role = step.get("message").and_then(|m| m.get("role")).and_then(|x| x.as_str()).unwrap_or("");
-        if rtype == "user" || role == "user" {
+        let role = extract_record_role(&step);
+        if rtype == "user" || role == "user" || rtype == "USER_INPUT" {
             steps += 1;
             if !step.get("isMeta").and_then(|x| x.as_bool()).unwrap_or(false) {
                 if step.get("message").and_then(|m| m.get("content")).or_else(|| step.get("content"))
                     .map(|rv| !clean_user_content(&extract_text_from_value(rv)).is_empty()).unwrap_or(false) { turns += 1; }
             }
-        } else if rtype == "assistant" || role == "assistant" { steps += 1; }
+        } else if rtype == "assistant" || role == "assistant" || role == "model" || rtype == "PLANNER_RESPONSE" { steps += 1; }
         let (inp, cread, out) = extract_usage_tuple(&step);
         if inp > 0 || cread > 0 || out > 0 {
-            let key = step.get("message").and_then(|m| m.get("id")).or_else(|| step.get("requestId")).and_then(|x| x.as_str())
+            let key = step.get("message").and_then(|m| m.get("id")).or_else(|| step.get("requestId")).or_else(|| step.get("id")).and_then(|x| x.as_str())
                 .map(|s| s.to_string()).unwrap_or_else(|| { anon_idx += 1; format!("_anon_{anon_idx}") });
             let (ms, _) = parse_timestamp_value(step.get("timestamp").or_else(|| step.get("created_at")));
             let day = if ms > 0 { ms_to_day_string(ms) } else { fallback_day.to_string() };
