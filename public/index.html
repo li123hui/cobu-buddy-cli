@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CodeBuddy CLI 会话管理器</title>
+  <link rel="icon" type="image/png" href="/assets/hakimi-avatar.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+    <canvas id="liveBgCanvas" class="live-bg-canvas"></canvas>
+    <video id="liveBgVideo" class="live-bg-video hidden" muted loop playsinline></video>
+  </div>
+
+  <!-- Boot Splash Animation Overlay (ai-boot-animations inspired) -->
+  <div id="bootOverlay" class="boot-overlay hidden" aria-hidden="true">
+    <video id="bootVideo" class="boot-video hidden" playsinline></video>
+    <div id="bootBuiltin" class="boot-builtin">
+      <canvas id="bootParticleCanvas" class="boot-particle-canvas"></canvas>
+      <div class="boot-center">
+        <svg class="boot-svg" viewBox="0 0 240 240" width="210" height="210">
+          <defs>
+            <linearGradient id="bootGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#4285f4" />
+              <stop offset="50%" stop-color="#a855f7" />
+              <stop offset="100%" stop-color="#f472b6" />
+            </linearGradient>
+            <filter id="bootGlow" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="4" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+          <!-- Outer twin orbital rings -->
+          <circle class="boot-ring boot-ring-1" cx="120" cy="120" r="96" fill="none" stroke="url(#bootGrad)" stroke-width="1.5" stroke-dasharray="604" />
+          <circle class="boot-ring boot-ring-2" cx="120" cy="120" r="76" fill="none" stroke="url(#bootGrad)" stroke-width="1.2" stroke-dasharray="478" />
+          <!-- Twin crossed light blades -->
+          <path class="boot-blade boot-blade-1" d="M46 194 L194 46" stroke="url(#bootGrad)" stroke-width="2.4" stroke-linecap="round" filter="url(#bootGlow)" />
+          <path class="boot-blade boot-blade-2" d="M46 46 L194 194" stroke="url(#bootGrad)" stroke-width="2.4" stroke-linecap="round" filter="url(#bootGlow)" />
+          <!-- Four-point Gemini star draw-on -->
+          <path class="boot-star" d="M120 26 C126 88 152 114 214 120 C152 126 126 152 120 214 C114 152 88 126 26 120 C88 114 114 88 120 26 Z"
+                fill="url(#bootGrad)" fill-opacity="0.14" stroke="url(#bootGrad)" stroke-width="2.2" filter="url(#bootGlow)" />
+        </svg>
+        <div id="bootEmblem" class="boot-emblem">
+          <img src="/assets/hakimi-avatar.png" alt="CodeBuddy" class="boot-emblem-img" />
+        </div>
+        <div class="boot-title">CODEBUDDY CLI</div>
+        <div class="boot-subtitle">Where twin stars align · Ready to build</div>
+      </div>
+    </div>
+    <div class="boot-skip-hint">点击或按任意键跳过</div>
+  </div>
+
+  <div class="window-frame">
+    <!-- Custom Frameless Liquid Glass Titlebar -->
+    <div id="customTitlebar" class="custom-titlebar" data-tauri-drag-region>
+      <div class="titlebar-left" data-tauri-drag-region>
+        <span class="titlebar-dot" aria-hidden="true"></span>
+        <span class="titlebar-title" data-tauri-drag-region>CodeBuddy CLI 会话管理器</span>
+      </div>
+      <div class="titlebar-controls">
+        <button id="winMinBtn" class="win-btn" type="button" title="最小化" aria-label="最小化">
+          <svg viewBox="0 0 12 12" width="11" height="11" stroke="currentColor" stroke-width="1.4">
+            <line x1="2" y1="6" x2="10" y2="6" />
+          </svg>
+        </button>
+        <button id="winMaxBtn" class="win-btn" type="button" title="最大化 / 还原" aria-label="最大化">
+          <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.3">
+            <rect x="2" y="2" width="8" height="8" rx="1.5" />
+          </svg>
+        </button>
+        <button id="winCloseBtn" class="win-btn win-close" type="button" title="关闭" aria-label="关闭">
+          <svg viewBox="0 0 12 12" width="11" height="11" stroke="currentColor" stroke-width="1.4">
+            <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" />
+            <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar glass-panel">
+      <div class="sidebar-header">
+        <div class="brand">
+          <div class="brand-icon hakimi-mascot" aria-hidden="true"><img src="/assets/hakimi-avatar.png" alt="哈基米" class="hakimi-avatar-img" /></div>
+          <div class="brand-text">
+            <h1>CodeBuddy CLI</h1>
+            <span id="statsLabel" class="stats-label">加载中...</span>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button id="addFolderBtn" class="icon-btn" title="添加临时项目目录（选择文件夹）" aria-label="添加目录">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+              <line x1="12" y1="11" x2="12" y2="17" />
+              <line x1="9" y1="14" x2="15" y2="14" />
+            </svg>
+          </button>
+          <button id="analyticsBtn" class="icon-btn" title="Token 用量统计看板" aria-label="用量统计">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="20" x2="18" y2="10" />
+              <line x1="12" y1="20" x2="12" y2="4" />
+              <line x1="6" y1="20" x2="6" y2="14" />
+            </svg>
+          </button>
+          <button id="mcpBtn" class="icon-btn" title="CodeBuddy 配置中心（MCP / Skills / Hooks / 规则）" aria-label="配置中心">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
+            </svg>
+          </button>
+          <button id="themeQuickBtn" class="icon-btn" title="切换主题" aria-label="切换主题">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="5" />
+              <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
+            </svg>
+          </button>
+          <button id="settingsBtn" class="icon-btn" title="设置" aria-label="设置">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+          <button id="refreshBtn" class="icon-btn" title="刷新项目与会话" aria-label="刷新">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="search-box">
+        <svg class="search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8" />
+          <line x1="21" y1="21" x2="16.65" y2="16.65" />
+        </svg>
+        <input
+          id="searchInput"
+          type="text"
+          placeholder="搜索项目名、备注或对话内容 (Ctrl+K)"
+          autocomplete="off"
+        />
+        <button id="clearSearchBtn" class="clear-btn hidden" title="清空搜索">×</button>
+      </div>
+
+      <div id="projectTree" class="project-tree" role="tree">
+        <div class="loading-state">正在扫描本地会话...</div>
+      </div>
+
+      <div id="sidebarFooter" class="sidebar-footer hidden">
+        <button id="toggleHiddenBtn" class="sidebar-footer-btn" type="button">
+          显示已隐藏会话 (<span id="hiddenCountNum">0</span>)
+        </button>
+      </div>
+    </aside>
+
+    <!-- Right Main Area -->
+    <main class="main-area glass-panel">
+      <!-- Full-Panel Token Usage Analytics Center (v1.5) -->
+      <section id="analyticsView" class="analytics-view hidden" aria-label="Token 用量统计中心">
+        <div class="analytics-topbar">
+          <div class="analytics-title-group">
+            <h2 class="analytics-page-title">Token 用量统计中心</h2>
+            <div class="range-pills" id="analyticsRangePills">
+              <button type="button" class="range-pill" data-range="7">近7天</button>
+              <button type="button" class="range-pill" data-range="30">近30天</button>
+              <button type="button" class="range-pill" data-range="90">近90天</button>
+              <button type="button" class="range-pill active" data-range="all">全部</button>
+            </div>
+            <span id="analyticsDayChip" class="day-filter-chip hidden" title="点击清除单日筛选"></span>
+          </div>
+          <div class="analytics-actions">
+            <select id="analyticsProjectFilter" class="glass-select analytics-select" title="按项目筛选">
+              <option value="all">项目: 全部项目</option>
+            </select>
+            <button id="analyticsExportCsvBtn" class="btn btn-ghost analytics-btn-sm" type="button" title="导出当前筛选范围为 CSV">导出 CSV</button>
+            <button id="analyticsCloseBtn" class="btn btn-primary analytics-btn-sm" type="button">返回会话</button>
+          </div>
+        </div>
+
+        <div id="analyticsContent" class="analytics-scroll">
+          <div class="loading-state">正在计算本地会话用量...</div>
+        </div>
+      </section>
+
+      <header id="topBar" class="top-bar hidden">
+        <div class="project-info">
+          <div class="project-title-row">
+            <h2 id="activeProjectName" class="project-name"></h2>
+            <span id="gitStatusBadge" class="git-badge hidden" title="当前项目 Git 分支与工作区状态"></span>
+            <span id="activeSessionBadge" class="session-id-badge" title="点击复制 Session ID"></span>
+            <div id="sessionTelemetry" class="telemetry-strip hidden"></div>
+          </div>
+          <button id="copyPathBtn" class="project-path-btn" title="点击复制完整路径">
+            <span id="activeProjectPath" class="project-path-text"></span>
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="9" width="13" height="13" rx="2" />
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </svg>
+          </button>
+        </div>
+        <div class="top-bar-actions">
+          <button id="inChatSearchBtn" class="icon-btn" type="button" title="对话内搜索 (Ctrl+F)" aria-label="对话内搜索">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+          </button>
+          <button id="outlineBtn" class="icon-btn" type="button" title="轮次大纲导航" aria-label="轮次大纲">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="8" y1="6" x2="21" y2="6" />
+              <line x1="8" y1="12" x2="21" y2="12" />
+              <line x1="8" y1="18" x2="21" y2="18" />
+              <circle cx="3.5" cy="6" r="1" fill="currentColor" />
+              <circle cx="3.5" cy="12" r="1" fill="currentColor" />
+              <circle cx="3.5" cy="18" r="1" fill="currentColor" />
+            </svg>
+          </button>
+          <button id="exportMdBtn" class="icon-btn" type="button" title="导出为 Markdown" aria-label="导出 Markdown">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- In-Conversation Search Bar (Ctrl+F) -->
+      <div id="inChatSearchBar" class="in-chat-search hidden">
+        <input id="inChatSearchInput" type="text" placeholder="在当前对话中搜索..." autocomplete="off" />
+        <span id="inChatMatchCount" class="match-count">0/0</span>
+        <button id="inChatPrevBtn" class="mini-nav-btn" type="button" title="上一个 (Shift+Enter)">↑</button>
+        <button id="inChatNextBtn" class="mini-nav-btn" type="button" title="下一个 (Enter)">↓</button>
+        <button id="inChatCloseBtn" class="mini-nav-btn" type="button" title="关闭 (Esc)">×</button>
+      </div>
+
+      <!-- Conversation Body + Optional Outline Drawer -->
+      <div class="main-body-wrap">
+        <div id="conversationContainer" class="conversation-container">
+          <div class="empty-welcome">
+            <div class="welcome-orb hakimi-mascot"><img src="/assets/hakimi-avatar.png" alt="哈基米" class="hakimi-avatar-img" /></div>
+            <h3>CodeBuddy CLI 本地会话浏览器</h3>
+            <p>从左侧选择一个项目与历史会话，即可只读浏览完整对话、Token 遥测、思考过程与工具调用，或在下方一键拉起终端继续工作。</p>
+          </div>
+        </div>
+
+        <aside id="outlineDrawer" class="outline-drawer hidden" aria-label="会话导航">
+          <div class="outline-header">
+            <div class="outline-tabs" role="tablist">
+              <button id="outlineTabTurns" class="outline-tab active" type="button" data-tab="turns">提问</button>
+              <button id="outlineTabFiles" class="outline-tab" type="button" data-tab="files">文件</button>
+              <button id="outlineTabCheckpoints" class="outline-tab" type="button" data-tab="checkpoints">检查点</button>
+            </div>
+            <button id="closeOutlineBtn" class="mini-nav-btn" type="button" title="关闭面板">×</button>
+          </div>
+          <div id="outlineList" class="outline-list"></div>
+        </aside>
+      </div>
+
+      <!-- Bottom Floating Liquid Glass Action Dock -->
+      <div id="bottomDock" class="bottom-dock hidden">
+        <div class="action-dock">
+          <button id="btnContinue" class="btn btn-primary" title="在终端中使用 codebuddy --resume 恢复此会话">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2">
+              <polygon points="5 3 19 12 5 21 5 3" />
+            </svg>
+            一键继续会话
+          </button>
+          <button id="btnNewSession" class="btn btn-secondary" title="在终端中此目录新建 codebuddy 会话">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="4 17 10 11 4 5" />
+              <line x1="12" y1="19" x2="20" y2="19" />
+            </svg>
+            在此目录新建会话
+          </button>
+          <button id="btnOpenIde" class="btn btn-ghost" title="用 CodeBuddy IDE 或 VS Code 打开此目录">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="16 18 22 12 16 6" />
+              <polyline points="8 6 2 12 8 18" />
+            </svg>
+            用 IDE 打开
+          </button>
+          <button id="btnToggleProxy" class="btn btn-ghost proxy-pill" type="button" title="点击快速开关启动会话时的代理环境变量注入">
+            <span class="proxy-dot"></span>
+            <span id="proxyPillText">代理: 关</span>
+          </button>
+          <button id="btnOpenFolder" class="btn btn-ghost" title="在资源管理器中打开此目录">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+            </svg>
+            打开文件夹
+          </button>
+        </div>
+      </div>
+    </main>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-card glass-panel modal-card-wide">
+      <div class="modal-header">
+        <h3 id="settingsTitle">应用设置</h3>
+        <button id="closeSettingsBtn" class="icon-btn" aria-label="关闭设置">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-group">
+          <div class="setting-label">点击窗口右上角「×」按钮时</div>
+          <label class="radio-card">
+            <input type="radio" name="closeAction" value="tray" />
+            <div class="radio-content">
+              <div class="radio-title">最小化到系统托盘</div>
+              <div class="radio-desc">窗口关闭后后台继续运行，点击托盘图标可秒开；右键托盘图标选择「退出」才会彻底关闭服务。</div>
+            </div>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="closeAction" value="exit" />
+            <div class="radio-content">
+              <div class="radio-title">直接关闭并退出服务</div>
+              <div class="radio-desc">关闭窗口后直接退出进程（也可随时手动运行 stop.bat 兜底）。</div>
+            </div>
+          </label>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label">终端启动方式</div>
+          <div class="setting-row-grid">
+            <label class="radio-card compact">
+              <input type="radio" name="terminalMode" value="new_tab" />
+              <div class="radio-content">
+                <div class="radio-title">当前 WT 新标签页</div>
+                <div class="radio-desc">复用已有 Windows Terminal 窗口（推荐）。</div>
+              </div>
+            </label>
+            <label class="radio-card compact">
+              <input type="radio" name="terminalMode" value="new_window" />
+              <div class="radio-content">
+                <div class="radio-title">独立新窗口</div>
+                <div class="radio-desc">每次拉起新的终端窗口。</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label">默认 Shell（wt.exe 不可用时自动降级直接启动）</div>
+          <select id="shellSelect" class="glass-select">
+            <option value="auto">自动探测（优先 pwsh → powershell → cmd）</option>
+            <option value="pwsh">PowerShell 7 (pwsh)</option>
+            <option value="powershell">Windows PowerShell (powershell.exe)</option>
+            <option value="cmd">命令提示符 (cmd.exe)</option>
+          </select>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label">外观主题与字号</div>
+          <div class="theme-grid" id="themePicker">
+            <label class="theme-chip">
+              <input type="radio" name="theme" value="sky" />
+              <span class="theme-swatch swatch-sky"></span>
+              <span>晴空晨曦</span>
+            </label>
+            <label class="theme-chip">
+              <input type="radio" name="theme" value="frost" />
+              <span class="theme-swatch swatch-frost"></span>
+              <span>极简白</span>
+            </label>
+            <label class="theme-chip">
+              <input type="radio" name="theme" value="liquid" />
+              <span class="theme-swatch swatch-liquid"></span>
+              <span>液态深蓝</span>
+            </label>
+            <label class="theme-chip">
+              <input type="radio" name="theme" value="oled" />
+              <span class="theme-swatch swatch-oled"></span>
+              <span>OLED 纯黑</span>
+            </label>
+            <label class="theme-chip">
+              <input type="radio" name="theme" value="nord" />
+              <span class="theme-swatch swatch-nord"></span>
+              <span>北欧护眼</span>
+            </label>
+            <label class="theme-chip">
+              <input type="radio" name="theme" value="amber" />
+              <span class="theme-swatch swatch-amber"></span>
+              <span>曜石琥珀</span>
+            </label>
+          </div>
+          <div class="font-size-row">
+            <span>对话字号：<strong id="fontSizeValue">14px</strong></span>
+            <input id="fontSizeRange" type="range" min="12" max="18" step="1" value="14" />
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label">开屏动画与半透明动态背景（ai-boot-animations 风格）</div>
+          <div class="setting-row-grid" style="margin-bottom: 8px;">
+            <label class="checkbox-card compact">
+              <input id="bootAnimCheckbox" type="checkbox" checked />
+              <div class="radio-content">
+                <div class="radio-title">启动开屏动画</div>
+                <div class="radio-desc">打开时播放线稿星芒开屏。</div>
+              </div>
+            </label>
+            <label class="checkbox-card compact">
+              <input id="liveBgCheckbox" type="checkbox" checked />
+              <div class="radio-content">
+                <div class="radio-title">半透明动态背景</div>
+                <div class="radio-desc">界面底层保留星轨微光动效。</div>
+              </div>
+            </label>
+          </div>
+          <div class="font-size-row" style="margin-bottom: 6px;">
+            <span>背景浓度：<strong id="bgOpacityValue">28%</strong></span>
+            <input id="bgOpacityRange" type="range" min="0" max="60" step="2" value="28" />
+            <button id="replayBootBtn" class="btn btn-ghost" type="button" style="padding: 4px 10px; font-size: 12px;">✨ 重播开屏</button>
+          </div>
+          <div class="font-size-row" style="margin-bottom: 8px;">
+            <span>开屏时长：<strong id="bootDurationValue">2.0s</strong></span>
+            <input id="bootDurationRange" type="range" min="500" max="10000" step="500" value="2000" />
+          </div>
+          <div class="proxy-inputs-grid">
+            <div class="file-pick-row">
+              <input id="introVideoInput" class="glass-input" type="text" placeholder="开屏视频路径（留空用内置动画）" autocomplete="off" />
+              <button id="browseIntroBtn" class="btn btn-ghost file-pick-btn" type="button">浏览...</button>
+              <button id="clearIntroBtn" class="mini-nav-btn" type="button" title="清空">×</button>
+            </div>
+            <div class="file-pick-row">
+              <input id="loopVideoInput" class="glass-input" type="text" placeholder="循环背景视频路径（留空用内置星轨）" autocomplete="off" />
+              <button id="browseLoopBtn" class="btn btn-ghost file-pick-btn" type="button">浏览...</button>
+              <button id="clearLoopBtn" class="mini-nav-btn" type="button" title="清空">×</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label">会话代理环境变量注入（启动 codebuddy 前自动注入）</div>
+          <label class="checkbox-card">
+            <input id="proxyEnabledCheckbox" type="checkbox" />
+            <div class="radio-content">
+              <div class="radio-title">启动会话时自动开启代理</div>
+              <div class="radio-desc">自动注入 HTTP_PROXY / HTTPS_PROXY / ALL_PROXY / NO_PROXY（含大小写），兼容 WT 新标签页与独立窗口。</div>
+            </div>
+          </label>
+          <div id="proxyInputsWrap" class="proxy-inputs-grid">
+            <input id="proxyUrlInput" class="glass-input" type="text" placeholder="代理地址（如 http://127.0.0.1:7890）" autocomplete="off" />
+            <input id="noProxyInput" class="glass-input" type="text" placeholder="直连绕过 NO_PROXY（如 localhost,127.0.0.1,::1）" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <label class="checkbox-card">
+            <input id="autoRefreshCheckbox" type="checkbox" checked />
+            <div class="radio-content">
+              <div class="radio-title">自动监听本地会话变更</div>
+              <div class="radio-desc">检测到新会话或对话更新时，自动无感刷新左侧列表与当前对话。</div>
+            </div>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="saveSettingsBtn" class="btn btn-primary" type="button">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Session Alias Modal -->
+  <div id="aliasModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="aliasTitle">
+    <div class="modal-card glass-panel">
+      <div class="modal-header">
+        <h3 id="aliasTitle">编辑会话备注</h3>
+        <button id="closeAliasBtn" class="icon-btn" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-label">自定义备注名（仅保存在本地管理器，不修改原厂数据库；留空则恢复原标题）</div>
+        <input id="aliasInput" class="glass-input" type="text" placeholder="例如：TY300 固件 WISP 调试" autocomplete="off" />
+      </div>
+      <div class="modal-footer">
+        <button id="cancelAliasBtn" class="btn btn-ghost" type="button">取消</button>
+        <button id="saveAliasBtn" class="btn btn-primary" type="button">保存备注</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export Markdown Modal -->
+  <div id="exportModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="exportTitle">
+    <div class="modal-card glass-panel">
+      <div class="modal-header">
+        <h3 id="exportTitle">导出为 Markdown</h3>
+        <button id="closeExportBtn" class="icon-btn" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <label class="checkbox-card">
+          <input id="exportThinkingCb" type="checkbox" />
+          <div class="radio-content">
+            <div class="radio-title">包含 AI 思考过程（thinking）</div>
+            <div class="radio-desc">以折叠块或引用形式附带思考内容。</div>
+          </div>
+        </label>
+        <label class="checkbox-card">
+          <input id="exportToolsCb" type="checkbox" />
+          <div class="radio-content">
+            <div class="radio-title">包含工具调用与执行输出</div>
+            <div class="radio-desc">附带命令行、文件读取等工具日志（文件会更大）。</div>
+          </div>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelExportBtn" class="btn btn-ghost" type="button">取消</button>
+        <button id="confirmExportBtn" class="btn btn-primary" type="button">导出 .md 文件</button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- Usage Analytics Dashboard Modal -->
+  <div id="analyticsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="analyticsTitle">
+    <div class="modal-card glass-panel modal-card-xl">
+      <div class="modal-header">
+        <h3 id="analyticsTitle">全局 Token 用量统计看板</h3>
+        <button id="closeAnalyticsBtn" class="icon-btn" aria-label="关闭">×</button>
+      </div>
+      <div id="analyticsBody" class="modal-body analytics-body">
+        <div class="loading-state">正在统计本地会话用量...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CodeBuddy Config Center Modal (MCP / Skills / Hooks / Rules) -->
+  <div id="mcpModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mcpTitle">
+    <div class="modal-card glass-panel modal-card-xl">
+      <div class="modal-header">
+        <div>
+          <h3 id="mcpTitle">CodeBuddy 配置中心</h3>
+          <div id="mcpPathLabel" class="mcp-path-sub"></div>
+        </div>
+        <button id="closeMcpBtn" class="icon-btn" aria-label="关闭">×</button>
+      </div>
+      <div class="cfg-tabs" id="cfgHubTabs" role="tablist">
+        <button type="button" class="cfg-tab active" data-cfg-tab="mcp">MCP 服务器</button>
+        <button type="button" class="cfg-tab" data-cfg-tab="skills">Skills 技能</button>
+        <button type="button" class="cfg-tab" data-cfg-tab="hooks">Hooks 钩子</button>
+        <button type="button" class="cfg-tab" data-cfg-tab="rules">规则与设置</button>
+      </div>
+      <div class="modal-body mcp-body">
+        <!-- Tab 1: MCP Servers -->
+        <div id="cfgPanelMcp" class="cfg-panel">
+          <div id="mcpList" class="mcp-list"></div>
+          <div class="mcp-editor">
+            <div class="setting-label" id="mcpFormTitle">添加 / 编辑 MCP 服务器</div>
+            <div class="mcp-form-grid">
+              <input id="mcpNameInput" class="glass-input" type="text" placeholder="服务名称（如 gitee）" autocomplete="off" />
+              <select id="mcpTypeSelect" class="glass-select">
+                <option value="http">远程 HTTP / SSE (serverUrl + headers)</option>
+                <option value="stdio">本地命令 Stdio (command + args)</option>
+              </select>
+            </div>
+            <div id="mcpHttpFields" class="mcp-fields">
+              <input id="mcpUrlInput" class="glass-input" type="text" placeholder="服务 URL（如 https://api.gitee.com/mcp）" autocomplete="off" />
+              <div class="mcp-headers-box">
+                <div class="mcp-headers-bar">
+                  <span class="mcp-headers-title">请求头与认证（Headers，可选）</span>
+                  <button id="mcpAddHeaderBtn" class="btn btn-ghost btn-xs" type="button">+ 添加请求头</button>
+                </div>
+                <div id="mcpHeadersList" class="mcp-headers-list"></div>
+              </div>
+            </div>
+            <div id="mcpStdioFields" class="mcp-fields hidden">
+              <input id="mcpCmdInput" class="glass-input" type="text" placeholder="可执行命令（如 npx 或 mcp-gitee）" autocomplete="off" />
+              <input id="mcpArgsInput" class="glass-input" type="text" placeholder="参数列表，空格分隔（如 -y @gitee/mcp-gitee@latest）" autocomplete="off" />
+              <textarea id="mcpEnvInput" class="glass-textarea" rows="2" placeholder='环境变量 JSON（可选，如 {"GITEE_ACCESS_TOKEN":"xxx"}）'></textarea>
+            </div>
+            <div class="mcp-form-actions">
+              <button id="mcpResetBtn" class="btn btn-ghost" type="button">清空表单</button>
+              <button id="mcpSaveServerBtn" class="btn btn-primary" type="button">保存此 MCP</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Skills -->
+        <div id="cfgPanelSkills" class="cfg-panel hidden">
+          <div id="cfgSkillsList" class="cfg-skill-list"></div>
+          <div id="cfgSkillEditorWrap" class="cfg-editor-wrap hidden">
+            <div class="cfg-doc-bar">
+              <span id="cfgSkillEditingPath" class="mcp-path-sub"></span>
+              <button id="cfgSaveSkillBtn" class="btn btn-primary btn-xs" type="button">保存 SKILL.md</button>
+            </div>
+            <textarea id="cfgSkillTextarea" class="glass-textarea cfg-code-editor" rows="12" spellcheck="false"></textarea>
+          </div>
+        </div>
+
+        <!-- Tab 3: Hooks -->
+        <div id="cfgPanelHooks" class="cfg-panel hidden">
+          <div class="cfg-doc-bar">
+            <span id="cfgHooksPath" class="mcp-path-sub"></span>
+            <div class="cfg-doc-actions">
+              <button id="cfgFormatHooksBtn" class="btn btn-ghost btn-xs" type="button">格式化 JSON</button>
+              <button id="cfgSaveHooksBtn" class="btn btn-primary btn-xs" type="button">保存 hooks.json</button>
+            </div>
+          </div>
+          <textarea id="cfgHooksTextarea" class="glass-textarea cfg-code-editor" rows="14" spellcheck="false"></textarea>
+        </div>
+
+        <!-- Tab 4: Rules & Settings -->
+        <div id="cfgPanelRules" class="cfg-panel hidden">
+          <div class="cfg-doc-bar">
+            <select id="cfgRuleDocSelect" class="glass-select cfg-rule-select">
+              <option value="projectPrompt">当前项目规则 (AGENTS.md / GEMINI.md)</option>
+              <option value="globalPrompt">全局提示词 (~/.gemini/GEMINI.md)</option>
+              <option value="settings">CLI 全局设置 (settings.json)</option>
+            </select>
+            <div class="cfg-doc-actions">
+              <button id="cfgFormatRuleBtn" class="btn btn-ghost btn-xs hidden" type="button">格式化 JSON</button>
+              <button id="cfgSaveRuleBtn" class="btn btn-primary btn-xs" type="button">保存文件</button>
+            </div>
+          </div>
+          <div id="cfgRulePathLabel" class="mcp-path-sub"></div>
+          <textarea id="cfgRuleTextarea" class="glass-textarea cfg-code-editor" rows="14" spellcheck="false"></textarea>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/markdown.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
