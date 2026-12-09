@@ -166,5 +166,21 @@
     return html.join('\n');
   }
 
+  // Normalize Tauri string rejections into real Error instances so err.message is never undefined
+  function wrapInvoke(obj) {
+    if (!obj || typeof obj.invoke !== 'function' || obj.invoke.__cbWrapped) return;
+    const orig = obj.invoke.bind(obj);
+    const wrapped = function (...args) {
+      return Promise.resolve(orig(...args)).catch((err) => {
+        if (err instanceof Error) throw err;
+        throw new Error(typeof err === 'string' ? err : JSON.stringify(err));
+      });
+    };
+    wrapped.__cbWrapped = true;
+    obj.invoke = wrapped;
+  }
+  if (global.__TAURI__ && global.__TAURI__.core) wrapInvoke(global.__TAURI__.core);
+  if (global.__TAURI_INTERNALS__) wrapInvoke(global.__TAURI_INTERNALS__);
+
   global.MarkdownRenderer = { render: renderMarkdown, escapeHtml };
 })(window);
